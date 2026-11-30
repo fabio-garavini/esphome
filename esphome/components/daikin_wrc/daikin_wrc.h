@@ -19,6 +19,7 @@ class DaikinWrcClimate final : public climate_ir::ClimateIR {
 
   void control(const climate::ClimateCall &call) override;
   void transmit_state() override;
+  void transmit_now_();
   bool on_receive(remote_base::RemoteReceiveData data) override;
 
   void build_state_frame_(uint8_t frame[]) const;
@@ -33,7 +34,7 @@ class DaikinWrcClimate final : public climate_ir::ClimateIR {
   binary_sensor::BinarySensor *state_sensor_{nullptr};
   uint32_t last_sent_time_{UINT32_MAX};
   climate::ClimateMode last_active_mode_{climate::CLIMATE_MODE_HEAT_COOL};
-  bool power_toggle_{false};
+  bool known_power_state_{false};
 };
 
 }  // namespace esphome::daikin_wrc

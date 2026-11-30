@@ -40,6 +40,14 @@ static constexpr uint32_t ONE_SPACE = 800;
 static constexpr uint32_t ZERO_SPACE = 300;
 static constexpr uint32_t MESSAGE_SPACE = 20000;
 static constexpr uint32_t END_SPACE = 100000;
+static constexpr uint32_t TRANSMIT_TIMEOUT_ID = 0;
+
+// The host scheduler reads the real clock, so run the pending callback directly in timing tests.
+template<void (DaikinWrcClimate::*M)()> struct TransmitCallback {
+  friend void run_transmit_callback(DaikinWrcClimate &climate) { (climate.*M)(); }
+};
+void run_transmit_callback(DaikinWrcClimate &climate);
+template struct TransmitCallback<&DaikinWrcClimate::transmit_now_>;
 
 static uint8_t checksum(const Frame &frame) {
   uint8_t sum = 0;
@@ -139,10 +147,24 @@ struct Fixture {
     static_cast<Component &>(this->climate).setup();
   }
 
-  template<typename F> void command(F &&fill) {
+  ~Fixture() {
+    App.scheduler.cancel_timeout(&this->climate, TRANSMIT_TIMEOUT_ID);
+    App.scheduler.call(millis());
+  }
+
+  template<typename F> void command(F &&fill, bool flush = true) {
     auto call = this->climate.make_call();
     fill(call);
     call.perform();
+    if (flush)
+      this->fire_pending_transmission();
+  }
+
+  bool fire_pending_transmission() {
+    if (!App.scheduler.cancel_timeout(&this->climate, TRANSMIT_TIMEOUT_ID))
+      return false;
+    run_transmit_callback(this->climate);
+    return true;
   }
 
   Frame last_frame() const {
@@ -276,6 +298,57 @@ TEST(DaikinWrc, PowerBitOnlyTogglesOnTransitions) {
 
   f.command([](auto &call) { call.set_mode(climate::CLIMATE_MODE_HEAT); });
   EXPECT_EQ(f.last_frame()[14], FLAG_DEFAULT | FLAG_POWER_TOGGLE);
+}
+
+TEST(DaikinWrc, RapidCommandsSendOnlyTheLatestStateAfterTwoSeconds) {
+  Fixture f;
+  f.command([](auto &call) { call.set_mode(climate::CLIMATE_MODE_COOL); }, false);
+  ASSERT_EQ(f.transmitter.frames.size(), 1u);
+
+  f.command([](auto &call) { call.set_target_temperature(22.0f); }, false);
+  EXPECT_EQ(f.transmitter.frames.size(), 1u);
+  App.scheduler.call(millis());  // Move the new timeout into the active scheduler list
+  const auto delay = App.scheduler.next_schedule_in(millis());
+  ASSERT_TRUE(delay.has_value());
+  EXPECT_LE(*delay, 2000);
+  EXPECT_GT(*delay, 1900);
+
+  f.command([](auto &call) { call.set_target_temperature(26.0f); }, false);
+  EXPECT_EQ(f.transmitter.frames.size(), 1u);
+  EXPECT_FLOAT_EQ(f.climate.target_temperature, 26.0f);
+
+  ASSERT_TRUE(f.fire_pending_transmission());
+  ASSERT_EQ(f.transmitter.frames.size(), 2u);
+  const Frame frame = f.last_frame();
+  EXPECT_EQ(frame[13] * 10 + frame[12], 26);
+  EXPECT_FALSE(f.fire_pending_transmission());
+}
+
+TEST(DaikinWrc, RapidPowerReversalsUseTheLastTransmittedPowerState) {
+  Fixture f;
+  f.command([](auto &call) { call.set_mode(climate::CLIMATE_MODE_COOL); }, false);
+  EXPECT_EQ(f.last_frame()[14], FLAG_DEFAULT | FLAG_POWER_TOGGLE);
+
+  // The intermediate OFF command is never sent, so the final HEAT command must not toggle power.
+  f.command([](auto &call) { call.set_mode(climate::CLIMATE_MODE_OFF); }, false);
+  f.command([](auto &call) { call.set_mode(climate::CLIMATE_MODE_HEAT); }, false);
+  ASSERT_EQ(f.transmitter.frames.size(), 1u);
+  ASSERT_TRUE(f.fire_pending_transmission());
+  Frame frame = f.last_frame();
+  EXPECT_EQ(frame[2], MODE_HEAT);
+  EXPECT_EQ(frame[14], FLAG_DEFAULT);
+
+  f.command([](auto &call) { call.set_mode(climate::CLIMATE_MODE_OFF); }, false);
+  ASSERT_TRUE(f.fire_pending_transmission());
+  frame = f.last_frame();
+  EXPECT_EQ(frame[2], MODE_OFF);
+  EXPECT_EQ(frame[14], FLAG_DEFAULT | FLAG_POWER_TOGGLE);
+
+  f.command([](auto &call) { call.set_mode(climate::CLIMATE_MODE_COOL); }, false);
+  ASSERT_TRUE(f.fire_pending_transmission());
+  frame = f.last_frame();
+  EXPECT_EQ(frame[2], MODE_COOL);
+  EXPECT_EQ(frame[14], FLAG_DEFAULT | FLAG_POWER_TOGGLE);
 }
 
 TEST(DaikinWrc, ReceivesEveryOperatingMode) {

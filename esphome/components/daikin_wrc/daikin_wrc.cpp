@@ -56,6 +56,8 @@ static constexpr uint32_t ZERO_SPACE = 300;
 static constexpr uint32_t MESSAGE_SPACE = 20000;
 static constexpr uint32_t END_SPACE = 100000;
 static constexpr uint32_t SELF_ECHO_GUARD_MS = 500;
+static constexpr uint32_t TRANSMIT_INTERVAL_MS = 2000;
+static constexpr uint32_t TRANSMIT_TIMEOUT_ID = 0;
 
 uint8_t calculate_checksum(const uint8_t *frame, size_t size) {
   uint8_t checksum = 0;
@@ -77,6 +79,7 @@ DaikinWrcClimate::DaikinWrcClimate()
 
 void DaikinWrcClimate::setup() {
   climate_ir::ClimateIR::setup();
+  this->known_power_state_ = this->mode != climate::CLIMATE_MODE_OFF;
   if (this->mode != climate::CLIMATE_MODE_OFF)
     this->last_active_mode_ = this->mode;
 
@@ -89,6 +92,7 @@ void DaikinWrcClimate::setup() {
 }
 
 void DaikinWrcClimate::set_power_state_(bool power) {
+  this->known_power_state_ = power;
   if (power) {
     if (this->mode == climate::CLIMATE_MODE_OFF) {
       this->mode = this->last_active_mode_;
@@ -105,8 +109,6 @@ void DaikinWrcClimate::set_power_state_(bool power) {
 }
 
 void DaikinWrcClimate::control(const climate::ClimateCall &call) {
-  const climate::ClimateMode requested_mode = call.get_mode().value_or(this->mode);
-  this->power_toggle_ = (this->mode == climate::CLIMATE_MODE_OFF) != (requested_mode == climate::CLIMATE_MODE_OFF);
   climate_ir::ClimateIR::control(call);
   if (this->mode != climate::CLIMATE_MODE_OFF)
     this->last_active_mode_ = this->mode;
@@ -124,17 +126,33 @@ void DaikinWrcClimate::build_state_frame_(uint8_t frame[]) const {
   const uint8_t temperature = this->temperature_();
   frame[TEMPERATURE_UNITS_INDEX] = temperature & 0x0F;
   frame[TEMPERATURE_TENS_INDEX] = temperature >> 4;
-  frame[FLAGS_INDEX] = this->special_flags_(this->power_toggle_);
+  const bool power_toggle = this->known_power_state_ != (this->mode != climate::CLIMATE_MODE_OFF);
+  frame[FLAGS_INDEX] = this->special_flags_(power_toggle);
   frame[CHECKSUM_INDEX] = calculate_checksum(frame, STATE_FRAME_SIZE);
 }
 
 void DaikinWrcClimate::transmit_state() {
+  const uint32_t now = millis();
+  if (this->last_sent_time_ != UINT32_MAX) {
+    const uint32_t elapsed = now - this->last_sent_time_;
+    if (elapsed < TRANSMIT_INTERVAL_MS) {
+      const uint32_t remaining = TRANSMIT_INTERVAL_MS - elapsed;
+      // Replacing the timeout coalesces rapid commands. The callback reads the latest climate state.
+      this->set_timeout(TRANSMIT_TIMEOUT_ID, remaining, [this]() { this->transmit_now_(); });
+      ESP_LOGV(TAG, "Delaying IR command by %u ms", static_cast<unsigned int>(remaining));
+      return;
+    }
+  }
+  this->transmit_now_();
+}
+
+void DaikinWrcClimate::transmit_now_() {
   // Set this before starting because a receiver can see the frame while it is being sent.
   this->last_sent_time_ = millis();
 
   uint8_t remote_state[STATE_FRAME_SIZE];
   this->build_state_frame_(remote_state);
-  this->power_toggle_ = false;
+  this->known_power_state_ = this->mode != climate::CLIMATE_MODE_OFF;
 
   auto transmit = this->transmitter_->transmit();
   auto *data = transmit.get_data();
@@ -313,6 +331,7 @@ bool DaikinWrcClimate::parse_state_frame_(const uint8_t frame[]) {
   this->swing_mode =
       (frame[FLAGS_INDEX] & FLAG_SWING) != 0 ? climate::CLIMATE_SWING_VERTICAL : climate::CLIMATE_SWING_OFF;
   this->preset = new_preset;
+  this->known_power_state_ = new_mode != climate::CLIMATE_MODE_OFF;
   if (new_mode != climate::CLIMATE_MODE_OFF)
     this->last_active_mode_ = new_mode;
   this->publish_state();
