@@ -156,8 +156,8 @@ void DaikinWrcClimate::build_state_frame_(uint8_t frame[]) const {
   frame[MODE_INDEX] = this->operation_mode_();
   frame[FAN_INDEX] = this->fan_speed_();
   const uint8_t temperature = this->temperature_bcd_();
-  frame[TEMPERATURE_UNITS_INDEX] = low_nibble(temperature);
-  frame[TEMPERATURE_TENS_INDEX] = high_nibble(temperature);
+  frame[TEMPERATURE_UNITS_INDEX] = temperature & 0x0F;
+  frame[TEMPERATURE_TENS_INDEX] = temperature >> 4;
   const bool power_toggle = this->known_power_state_ != (this->mode != climate::CLIMATE_MODE_OFF);
   frame[FLAGS_INDEX] = this->special_flags_(power_toggle);
   frame[CHECKSUM_INDEX] = calculate_checksum(frame);
