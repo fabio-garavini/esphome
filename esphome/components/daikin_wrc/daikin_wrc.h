@@ -15,8 +15,6 @@ class DaikinWrcClimate final : public climate_ir::ClimateIR {
   void set_state_sensor(binary_sensor::BinarySensor *sensor) { this->state_sensor_ = sensor; }
 
  protected:
-  static constexpr uint8_t STATE_FRAME_SIZE = 16;
-
   void control(const climate::ClimateCall &call) override;
   void transmit_state() override;
   void transmit_now_();
@@ -26,7 +24,7 @@ class DaikinWrcClimate final : public climate_ir::ClimateIR {
   uint8_t operation_mode_() const;
   uint8_t fan_speed_() const;
   uint8_t special_flags_(bool power_toggle) const;
-  uint8_t temperature_() const;
+  uint8_t temperature_bcd_() const;
   bool read_state_frame_(remote_base::RemoteReceiveData &data, uint8_t frame[]) const;
   bool parse_state_frame_(const uint8_t frame[]);
   void set_power_state_(bool power);

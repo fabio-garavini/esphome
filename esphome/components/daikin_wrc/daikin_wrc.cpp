@@ -14,58 +14,90 @@ ESPHOME_LOG_TAG(TAG, "daikin_wrc.climate");
 namespace {
 
 // All values in the state frame are four-bit nibbles sent least-significant bit first.
-static constexpr uint8_t TEMP_MIN = 16;
-static constexpr uint8_t TEMP_MAX = 30;
+constexpr uint8_t STATE_FRAME_SIZE = 16;
+constexpr uint8_t TEMP_MIN = 16;
+constexpr uint8_t TEMP_MAX = 30;
 
-static constexpr uint8_t MODE_AUTO = 0xA;
-static constexpr uint8_t MODE_COOL = 0x2;
-static constexpr uint8_t MODE_HEAT = 0x8;
-static constexpr uint8_t MODE_DRY = 0x1;
-static constexpr uint8_t MODE_FAN = 0x4;
-static constexpr uint8_t MODE_OFF = 0x0;
+constexpr uint8_t MODE_AUTO = 0xA;
+constexpr uint8_t MODE_COOL = 0x2;
+constexpr uint8_t MODE_HEAT = 0x8;
+constexpr uint8_t MODE_DRY = 0x1;
+constexpr uint8_t MODE_FAN = 0x4;
+constexpr uint8_t MODE_OFF = 0x0;
 
-static constexpr uint8_t FAN_AUTO = 0x1;
-static constexpr uint8_t FAN_SILENT = 0x9;
-static constexpr uint8_t FAN_TURBO = 0x3;
-static constexpr uint8_t FAN_LOW = 0x8;
-static constexpr uint8_t FAN_MEDIUM = 0x4;
-static constexpr uint8_t FAN_HIGH = 0x2;
+struct ModeCode {
+  climate::ClimateMode mode;
+  uint8_t code;
+};
+constexpr ModeCode MODES[] PROGMEM = {
+    {climate::CLIMATE_MODE_HEAT_COOL, MODE_AUTO}, {climate::CLIMATE_MODE_COOL, MODE_COOL},
+    {climate::CLIMATE_MODE_DRY, MODE_DRY},        {climate::CLIMATE_MODE_HEAT, MODE_HEAT},
+    {climate::CLIMATE_MODE_FAN_ONLY, MODE_FAN},
+};
 
-static constexpr uint8_t FRAME_HEADER_1 = 0x6;
-static constexpr uint8_t FRAME_HEADER_2 = 0x1;
-static constexpr uint8_t MODE_INDEX = 2;
-static constexpr uint8_t FAN_INDEX = 3;
-static constexpr uint8_t TEMPERATURE_UNITS_INDEX = 12;
-static constexpr uint8_t TEMPERATURE_TENS_INDEX = 13;
-static constexpr uint8_t FLAGS_INDEX = 14;
-static constexpr uint8_t CHECKSUM_INDEX = 15;
+constexpr uint8_t FAN_AUTO = 0x1;
+constexpr uint8_t FAN_SILENT = 0x9;
+constexpr uint8_t FAN_TURBO = 0x3;
+constexpr uint8_t FAN_LOW = 0x8;
+constexpr uint8_t FAN_MEDIUM = 0x4;
+constexpr uint8_t FAN_HIGH = 0x2;
 
-static constexpr uint8_t FLAG_SWING = 0x1;
-static constexpr uint8_t FLAG_SLEEP = 0x2;
-static constexpr uint8_t FLAG_DEFAULT = 0x4;
-static constexpr uint8_t FLAG_POWER_TOGGLE = 0x8;
+struct FanCode {
+  climate::ClimateFanMode fan;
+  uint8_t code;
+};
+constexpr FanCode FANS[] PROGMEM = {
+    {climate::CLIMATE_FAN_AUTO, FAN_AUTO}, {climate::CLIMATE_FAN_QUIET, FAN_SILENT},
+    {climate::CLIMATE_FAN_LOW, FAN_LOW},   {climate::CLIMATE_FAN_MEDIUM, FAN_MEDIUM},
+    {climate::CLIMATE_FAN_HIGH, FAN_HIGH}, {climate::CLIMATE_FAN_AUTO, FAN_TURBO},
+};
 
-static constexpr uint32_t IR_FREQUENCY = 38000;
-static constexpr uint32_t HEADER_MARK = 9800;
-static constexpr uint32_t HEADER_SPACE = 9700;
-static constexpr uint32_t MESSAGE_HEADER_MARK = 4700;
-static constexpr uint32_t MESSAGE_HEADER_SPACE = 2400;
-static constexpr uint32_t BIT_MARK = 400;
-static constexpr uint32_t ONE_SPACE = 800;
-static constexpr uint32_t ZERO_SPACE = 300;
-static constexpr uint32_t MESSAGE_SPACE = 20000;
-static constexpr uint32_t END_SPACE = 100000;
-static constexpr uint32_t SELF_ECHO_GUARD_MS = 500;
-static constexpr uint32_t TRANSMIT_INTERVAL_MS = 2000;
-static constexpr uint32_t TRANSMIT_TIMEOUT_ID = 0;
-
-uint8_t calculate_checksum(const uint8_t *frame, size_t size) {
-  uint8_t checksum = 0;
-  for (size_t i = 0; i + 1 < size; i++) {
-    checksum += frame[i];
-  }
-  return checksum & 0x0F;
+template<typename T> T load_entry(const T &slot) {
+  T entry;
+  progmem_memcpy(&entry, &slot, sizeof(T));
+  return entry;
 }
+
+template<typename T, size_t N, typename Pred> bool find_entry(const T (&table)[N], Pred pred, T &result) {
+  for (const T &slot : table) {
+    T entry = load_entry(slot);
+    if (pred(entry)) {
+      result = entry;
+      return true;
+    }
+  }
+  return false;
+}
+
+constexpr uint8_t FRAME_HEADER_1 = 0x6;
+constexpr uint8_t FRAME_HEADER_2 = 0x1;
+constexpr uint8_t MODE_INDEX = 2;
+constexpr uint8_t FAN_INDEX = 3;
+constexpr uint8_t TEMPERATURE_UNITS_INDEX = 12;
+constexpr uint8_t TEMPERATURE_TENS_INDEX = 13;
+constexpr uint8_t FLAGS_INDEX = 14;
+constexpr uint8_t CHECKSUM_INDEX = 15;
+
+constexpr uint8_t FLAG_SWING = 0x1;
+constexpr uint8_t FLAG_SLEEP = 0x2;
+constexpr uint8_t FLAG_DEFAULT = 0x4;
+constexpr uint8_t FLAG_POWER_TOGGLE = 0x8;
+
+constexpr uint32_t IR_FREQUENCY = 38000;
+constexpr uint32_t HEADER_MARK = 9800;
+constexpr uint32_t HEADER_SPACE = 9700;
+constexpr uint32_t MESSAGE_HEADER_MARK = 4700;
+constexpr uint32_t MESSAGE_HEADER_SPACE = 2400;
+constexpr uint32_t BIT_MARK = 400;
+constexpr uint32_t ONE_SPACE = 800;
+constexpr uint32_t ZERO_SPACE = 300;
+constexpr uint32_t MESSAGE_SPACE = 20000;
+constexpr uint32_t END_SPACE = 100000;
+constexpr uint32_t SELF_ECHO_GUARD_MS = 500;
+constexpr uint32_t TRANSMIT_INTERVAL_MS = 5000;
+constexpr uint32_t TRANSMIT_TIMEOUT_ID = 0;
+
+uint8_t calculate_checksum(const uint8_t *frame) { return sum_bytes(frame, STATE_FRAME_SIZE - 1) & 0x0F; }
 
 }  // namespace
 
@@ -123,15 +155,17 @@ void DaikinWrcClimate::build_state_frame_(uint8_t frame[]) const {
 
   frame[MODE_INDEX] = this->operation_mode_();
   frame[FAN_INDEX] = this->fan_speed_();
-  const uint8_t temperature = this->temperature_();
-  frame[TEMPERATURE_UNITS_INDEX] = temperature & 0x0F;
-  frame[TEMPERATURE_TENS_INDEX] = temperature >> 4;
+  const uint8_t temperature = this->temperature_bcd_();
+  frame[TEMPERATURE_UNITS_INDEX] = low_nibble(temperature);
+  frame[TEMPERATURE_TENS_INDEX] = high_nibble(temperature);
   const bool power_toggle = this->known_power_state_ != (this->mode != climate::CLIMATE_MODE_OFF);
   frame[FLAGS_INDEX] = this->special_flags_(power_toggle);
-  frame[CHECKSUM_INDEX] = calculate_checksum(frame, STATE_FRAME_SIZE);
+  frame[CHECKSUM_INDEX] = calculate_checksum(frame);
 }
 
 void DaikinWrcClimate::transmit_state() {
+  // A command after the cooldown sends immediately; do not leave an expired timeout queued behind it.
+  this->cancel_timeout(TRANSMIT_TIMEOUT_ID);
   const uint32_t now = millis();
   if (this->last_sent_time_ != UINT32_MAX) {
     const uint32_t elapsed = now - this->last_sent_time_;
@@ -174,41 +208,24 @@ void DaikinWrcClimate::transmit_now_() {
 }
 
 uint8_t DaikinWrcClimate::operation_mode_() const {
-  switch (this->mode) {
-    case climate::CLIMATE_MODE_AUTO:
-    case climate::CLIMATE_MODE_HEAT_COOL:
-      return MODE_AUTO;
-    case climate::CLIMATE_MODE_COOL:
-      return MODE_COOL;
-    case climate::CLIMATE_MODE_DRY:
-      return MODE_DRY;
-    case climate::CLIMATE_MODE_HEAT:
-      return MODE_HEAT;
-    case climate::CLIMATE_MODE_FAN_ONLY:
-      return MODE_FAN;
-    case climate::CLIMATE_MODE_OFF:
-    default:
-      return MODE_OFF;
-  }
+  if (this->mode == climate::CLIMATE_MODE_AUTO)
+    return MODE_AUTO;
+
+  ModeCode mode{};
+  if (find_entry(MODES, [this](const ModeCode &entry) { return entry.mode == this->mode; }, mode))
+    return mode.code;
+  return MODE_OFF;
 }
 
 uint8_t DaikinWrcClimate::fan_speed_() const {
   if (this->preset == climate::CLIMATE_PRESET_BOOST)
     return FAN_TURBO;
 
-  switch (this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO)) {
-    case climate::CLIMATE_FAN_QUIET:
-      return FAN_SILENT;
-    case climate::CLIMATE_FAN_LOW:
-      return FAN_LOW;
-    case climate::CLIMATE_FAN_MEDIUM:
-      return FAN_MEDIUM;
-    case climate::CLIMATE_FAN_HIGH:
-      return FAN_HIGH;
-    case climate::CLIMATE_FAN_AUTO:
-    default:
-      return FAN_AUTO;
-  }
+  const climate::ClimateFanMode fan_mode = this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO);
+  FanCode fan{};
+  if (find_entry(FANS, [fan_mode](const FanCode &entry) { return entry.fan == fan_mode; }, fan))
+    return fan.code;
+  return FAN_AUTO;
 }
 
 uint8_t DaikinWrcClimate::special_flags_(bool power_toggle) const {
@@ -222,7 +239,7 @@ uint8_t DaikinWrcClimate::special_flags_(bool power_toggle) const {
   return flags;
 }
 
-uint8_t DaikinWrcClimate::temperature_() const {
+uint8_t DaikinWrcClimate::temperature_bcd_() const {
   const uint8_t temperature = static_cast<uint8_t>(roundf(clamp<float>(this->target_temperature, TEMP_MIN, TEMP_MAX)));
   return ((temperature / 10) << 4) | (temperature % 10);
 }
@@ -250,40 +267,26 @@ bool DaikinWrcClimate::parse_state_frame_(const uint8_t frame[]) {
             frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6], frame[7], frame[8], frame[9],
             frame[10], frame[11], frame[12], frame[13], frame[14], frame[15]);
 
-  const uint8_t checksum = calculate_checksum(frame, STATE_FRAME_SIZE);
+  const uint8_t checksum = calculate_checksum(frame);
   if (frame[CHECKSUM_INDEX] != checksum) {
     ESP_LOGV(TAG, "Invalid checksum: expected 0x%x, got 0x%x", checksum, frame[CHECKSUM_INDEX]);
     return false;
   }
 
-  // Bit 3 toggles power; it is not an absolute power state. Decode everything before changing the entity so a
-  // malformed frame cannot leave a partially updated state behind.
+  // Bit 3 toggles power. Use the last known physical state, not a mode whose transmission may still be queued.
+  // Decode everything before changing the entity so a malformed frame cannot leave a partially updated state behind.
   const bool power_toggle = (frame[FLAGS_INDEX] & FLAG_POWER_TOGGLE) != 0;
-  const bool powered_on = (this->mode != climate::CLIMATE_MODE_OFF) != power_toggle;
+  const bool powered_on = this->known_power_state_ != power_toggle;
   climate::ClimateMode new_mode = climate::CLIMATE_MODE_OFF;
   float new_temperature = this->target_temperature;
 
   if (powered_on) {
-    switch (frame[MODE_INDEX]) {
-      case MODE_COOL:
-        new_mode = climate::CLIMATE_MODE_COOL;
-        break;
-      case MODE_DRY:
-        new_mode = climate::CLIMATE_MODE_DRY;
-        break;
-      case MODE_HEAT:
-        new_mode = climate::CLIMATE_MODE_HEAT;
-        break;
-      case MODE_AUTO:
-        new_mode = climate::CLIMATE_MODE_HEAT_COOL;
-        break;
-      case MODE_FAN:
-        new_mode = climate::CLIMATE_MODE_FAN_ONLY;
-        break;
-      default:
-        ESP_LOGV(TAG, "Invalid operation mode: 0x%x", frame[MODE_INDEX]);
-        return false;
+    ModeCode mode{};
+    if (!find_entry(MODES, [frame](const ModeCode &entry) { return entry.code == frame[MODE_INDEX]; }, mode)) {
+      ESP_LOGV(TAG, "Invalid operation mode: 0x%x", frame[MODE_INDEX]);
+      return false;
     }
+    new_mode = mode.mode;
 
     if (new_mode == climate::CLIMATE_MODE_COOL || new_mode == climate::CLIMATE_MODE_HEAT ||
         new_mode == climate::CLIMATE_MODE_HEAT_COOL) {
@@ -296,27 +299,10 @@ bool DaikinWrcClimate::parse_state_frame_(const uint8_t frame[]) {
     }
   }
 
-  climate::ClimateFanMode new_fan_mode;
-  switch (frame[FAN_INDEX]) {
-    case FAN_LOW:
-      new_fan_mode = climate::CLIMATE_FAN_LOW;
-      break;
-    case FAN_MEDIUM:
-      new_fan_mode = climate::CLIMATE_FAN_MEDIUM;
-      break;
-    case FAN_HIGH:
-      new_fan_mode = climate::CLIMATE_FAN_HIGH;
-      break;
-    case FAN_AUTO:
-    case FAN_TURBO:
-      new_fan_mode = climate::CLIMATE_FAN_AUTO;
-      break;
-    case FAN_SILENT:
-      new_fan_mode = climate::CLIMATE_FAN_QUIET;
-      break;
-    default:
-      ESP_LOGV(TAG, "Invalid fan mode: 0x%x", frame[FAN_INDEX]);
-      return false;
+  FanCode fan{};
+  if (!find_entry(FANS, [frame](const FanCode &entry) { return entry.code == frame[FAN_INDEX]; }, fan)) {
+    ESP_LOGV(TAG, "Invalid fan mode: 0x%x", frame[FAN_INDEX]);
+    return false;
   }
 
   climate::ClimatePreset new_preset = climate::CLIMATE_PRESET_NONE;
@@ -327,7 +313,7 @@ bool DaikinWrcClimate::parse_state_frame_(const uint8_t frame[]) {
 
   this->mode = new_mode;
   this->target_temperature = new_temperature;
-  this->fan_mode = new_fan_mode;
+  this->fan_mode = fan.fan;
   this->swing_mode =
       (frame[FLAGS_INDEX] & FLAG_SWING) != 0 ? climate::CLIMATE_SWING_VERTICAL : climate::CLIMATE_SWING_OFF;
   this->preset = new_preset;
