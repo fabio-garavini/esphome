@@ -144,9 +144,6 @@ struct Fixture {
   explicit Fixture(bool use_power_sensor = false, int initial_power = -1) {
     if (global_preferences != nullptr)
       global_preferences->reset();
-    static char name[] = "test_daikin_wrc";
-    static char friendly_name[] = "";
-    App.pre_setup(name, sizeof(name) - 1, friendly_name, 0);
     if (use_power_sensor && initial_power >= 0)
       this->power_sensor.publish_initial_state(initial_power != 0);
     this->climate.set_transmitter(&this->transmitter);
