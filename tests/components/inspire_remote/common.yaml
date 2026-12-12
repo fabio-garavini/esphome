@@ -7,7 +7,6 @@ fan:
   - platform: inspire_remote
     remote_id: inspire
     name: Inspire Fan
-    speed_count: 3
 
 light:
   - platform: inspire_remote

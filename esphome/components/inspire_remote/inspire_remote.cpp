@@ -1,7 +1,6 @@
 #include "inspire_remote.h"
 
-#include <algorithm>
-
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 namespace esphome::inspire_remote {
@@ -50,7 +49,40 @@ bool expect_frame(remote_base::RemoteReceiveData &data, uint16_t expected, uint3
   return data.expect_space(trailing_space + bit_space);
 }
 
+uint16_t command_bit(uint8_t code) {
+  switch (code) {
+    case INSPIRE_REMOTE_HIGH:
+      return 1U << 0;
+    case INSPIRE_REMOTE_MEDIUM:
+      return 1U << 1;
+    case INSPIRE_REMOTE_LOW:
+      return 1U << 2;
+    case INSPIRE_REMOTE_OFF:
+      return 1U << 3;
+    case INSPIRE_REMOTE_LIGHT:
+      return 1U << 4;
+    case INSPIRE_REMOTE_2H:
+      return 1U << 5;
+    case INSPIRE_REMOTE_4H:
+      return 1U << 6;
+    case INSPIRE_REMOTE_8H:
+      return 1U << 7;
+    default:
+      return 0;
+  }
+}
+
 }  // namespace
+
+uint8_t command_for_speed(uint8_t speed) { return progmem_read_byte(&INSPIRE_REMOTE_SPEED_COMMANDS[speed - 1]); }
+
+uint8_t speed_for_command(uint8_t code) {
+  for (uint8_t speed = 1; speed <= sizeof(INSPIRE_REMOTE_SPEED_COMMANDS); speed++) {
+    if (progmem_read_byte(&INSPIRE_REMOTE_SPEED_COMMANDS[speed - 1]) == code)
+      return speed;
+  }
+  return 0;
+}
 
 void InspireRemote::dump_config() { ESP_LOGCONFIG(TAG, "Inspire Remote:"); }
 
@@ -70,15 +102,15 @@ void InspireRemote::transmit_code(uint8_t code) {
   }
 
   ESP_LOGV(TAG, "Transmitting command 0x%02X", code);
-  this->last_sent_time_ = millis();
-  this->has_transmitted_ = true;
+  const uint32_t now = millis();
+  if (now - this->last_sent_time_ >= INSPIRE_REMOTE_SELF_ECHO_DELAY)
+    this->recently_sent_commands_ = 0;
+  this->recently_sent_commands_ |= command_bit(code);
+  this->last_sent_time_ = now;
   transmit.perform();
 }
 
 bool InspireRemote::on_receive(remote_base::RemoteReceiveData data) {
-  if (this->has_transmitted_ && millis() - this->last_sent_time_ < INSPIRE_REMOTE_SELF_ECHO_DELAY)
-    return false;
-
   // A transmission starts with two headers, followed by the repeated command. Decoding the first
   // command is enough to update the entities; its fixed prefix and both headers reject other protocols.
   const uint16_t prefix = INSPIRE_REMOTE_FIXED << 8;
@@ -92,6 +124,11 @@ bool InspireRemote::on_receive(remote_base::RemoteReceiveData data) {
     return false;
 
   const uint8_t code = frame & 0xFF;
+  const uint16_t bit = command_bit(code);
+  if ((this->recently_sent_commands_ & bit) != 0 && millis() - this->last_sent_time_ < INSPIRE_REMOTE_SELF_ECHO_DELAY) {
+    return false;
+  }
+
   ESP_LOGV(TAG, "Received command 0x%02X", code);
   return this->parse_code_(code);
 }
@@ -102,8 +139,7 @@ bool InspireRemote::parse_code_(uint8_t code) {
     case INSPIRE_REMOTE_MEDIUM:
     case INSPIRE_REMOTE_LOW: {
 #ifdef USE_FAN
-      const uint8_t speed = code == INSPIRE_REMOTE_HIGH ? 3 : (code == INSPIRE_REMOTE_MEDIUM ? 2 : 1);
-      this->update_fan_(true, speed);
+      this->update_fan_(true, speed_for_command(code));
 #endif
       return true;
     }
@@ -129,18 +165,10 @@ bool InspireRemote::parse_code_(uint8_t code) {
 }
 
 #ifdef USE_LIGHT
-void InspireRemote::set_restored_light_state(bool state) {
-  this->assumed_light_state_ = state;
-  this->light_state_known_ = true;
-}
+void InspireRemote::set_restored_light_state(bool state) { this->assumed_light_state_ = state; }
 
 void InspireRemote::write_light_state(bool state) {
-  // A toggle-only light must not be commanded for an idempotent write. The restored state seeds our
-  // assumption about the physical light without transmitting, as replaying it could toggle the light.
-  if (!this->light_state_known_) {
-    this->set_restored_light_state(state);
-    return;
-  }
+  // A toggle-only light must not be commanded for an idempotent write.
   if (state == this->assumed_light_state_)
     return;
 
@@ -152,9 +180,8 @@ void InspireRemote::toggle_light_state_() {
   if (this->light_ == nullptr)
     return;
 
-  const bool state = this->light_state_known_ ? !this->assumed_light_state_ : !this->light_->remote_values.is_on();
+  const bool state = !this->assumed_light_state_;
   this->assumed_light_state_ = state;
-  this->light_state_known_ = true;
   auto call = this->light_->make_call();
   call.set_state(state);
   call.perform();
@@ -168,9 +195,8 @@ void InspireRemote::update_fan_(bool state, uint8_t speed) {
 
   bool changed = this->fan_->state != state;
   if (state) {
-    const int new_speed = std::min<int>(speed, this->fan_->get_traits().supported_speed_count());
-    changed |= this->fan_->speed != new_speed;
-    this->fan_->speed = new_speed;
+    changed |= this->fan_->speed != speed;
+    this->fan_->speed = speed;
   }
   this->fan_->state = state;
   if (changed)

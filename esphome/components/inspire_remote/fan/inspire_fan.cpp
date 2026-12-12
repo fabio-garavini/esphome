@@ -12,10 +12,11 @@ void InspireFan::setup() {
     return;
 
   // Fan commands are absolute, so replaying restore is safe and applies ALWAYS_ON/OFF to the device.
-  // Restore data is not validated by FanRestoreState::apply(); normalize a missing or stale speed.
+  // Normalize a missing or stale restored speed before transmitting.
+  const int speed_count = this->traits_.supported_speed_count();
   this->state = restore->state;
-  this->speed = restore->speed == 0 ? this->speed_count_ : restore->speed;
-  this->speed = clamp(this->speed, 1, static_cast<int>(this->speed_count_));
+  this->speed = restore->speed == 0 ? speed_count : restore->speed;
+  this->speed = clamp(this->speed, 1, speed_count);
   this->transmit_state_();
   this->publish_state();
 }
@@ -27,24 +28,13 @@ void InspireFan::control(const fan::FanCall &call) {
     this->state = *call.get_state();
   if (call.get_speed().has_value())
     this->speed = *call.get_speed();
-  if (this->state)
-    this->speed = clamp(this->speed, 1, static_cast<int>(this->speed_count_));
 
   this->transmit_state_();
   this->publish_state();
 }
 
 void InspireFan::transmit_state_() {
-  uint8_t code;
-  if (!this->state) {
-    code = INSPIRE_REMOTE_OFF;
-  } else if (this->speed >= 3) {
-    code = INSPIRE_REMOTE_HIGH;
-  } else if (this->speed == 2) {
-    code = INSPIRE_REMOTE_MEDIUM;
-  } else {
-    code = INSPIRE_REMOTE_LOW;
-  }
+  const uint8_t code = this->state ? command_for_speed(this->speed) : INSPIRE_REMOTE_OFF;
   this->parent_->transmit_code(code);
 }
 

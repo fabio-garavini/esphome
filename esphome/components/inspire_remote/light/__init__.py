@@ -2,7 +2,7 @@ import esphome.codegen as cg
 from esphome.components import light
 from esphome.components.const import CONF_REMOTE_ID
 import esphome.config_validation as cv
-from esphome.const import CONF_ICON, CONF_OUTPUT_ID
+from esphome.const import CONF_OUTPUT_ID
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -14,11 +14,11 @@ InspireLight = inspire_remote_ns.class_(
     "InspireLight", light.LightOutput, cg.Parented.template(InspireRemote)
 )
 
-CONFIG_SCHEMA = light.BINARY_LIGHT_SCHEMA.extend(
+CONFIG_SCHEMA = light.light_schema(
+    InspireLight, light.LightType.BINARY, icon="mdi:ceiling-fan-light"
+).extend(
     {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(InspireLight),
         cv.GenerateID(CONF_REMOTE_ID): cv.use_id(InspireRemote),
-        cv.Optional(CONF_ICON, default="mdi:ceiling-fan-light"): cv.icon,
     }
 )
 

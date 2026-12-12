@@ -5,15 +5,10 @@
 namespace esphome::inspire_remote::testing {
 
 TEST(InspireRemoteProtocol, TransmitsTheExactWaveformForEveryCommand) {
-  static constexpr uint8_t COMMANDS[] = {
-      INSPIRE_REMOTE_HIGH,  INSPIRE_REMOTE_MEDIUM, INSPIRE_REMOTE_LOW, INSPIRE_REMOTE_OFF,
-      INSPIRE_REMOTE_LIGHT, INSPIRE_REMOTE_2H,     INSPIRE_REMOTE_4H,  INSPIRE_REMOTE_8H,
-  };
-
   CapturingTransmitter transmitter;
   InspireRemote remote;
   remote.set_transmitter(&transmitter);
-  for (uint8_t command : COMMANDS) {
+  for (uint8_t command : ALL_COMMANDS) {
     SCOPED_TRACE(command);
     remote.transmit_code(command);
     ASSERT_EQ(transmitter.frames.size(), 1u);
@@ -25,12 +20,7 @@ TEST(InspireRemoteProtocol, TransmitsTheExactWaveformForEveryCommand) {
 }
 
 TEST(InspireRemoteProtocol, AcceptsAllKnownCommandsWithATightTolerance) {
-  static constexpr uint8_t COMMANDS[] = {
-      INSPIRE_REMOTE_HIGH,  INSPIRE_REMOTE_MEDIUM, INSPIRE_REMOTE_LOW, INSPIRE_REMOTE_OFF,
-      INSPIRE_REMOTE_LIGHT, INSPIRE_REMOTE_2H,     INSPIRE_REMOTE_4H,  INSPIRE_REMOTE_8H,
-  };
-
-  for (uint8_t command : COMMANDS) {
+  for (uint8_t command : ALL_COMMANDS) {
     SCOPED_TRACE(command);
     InspireRemote remote;
     EXPECT_TRUE(receive(remote, make_transmission(command)));
@@ -47,12 +37,24 @@ TEST(InspireRemoteProtocol, RejectsMalformedAndUnknownFrames) {
                                                  INSPIRE_REMOTE_HEADER2 + 1)));
   EXPECT_FALSE(receive(remote, make_transmission(0xFF)));
 
+  auto wrong_mark = make_transmission(INSPIRE_REMOTE_LIGHT);
+  wrong_mark[0] = INSPIRE_REMOTE_ZERO_MARK;
+  EXPECT_FALSE(receive(remote, wrong_mark));
+
+  auto wrong_space = make_transmission(INSPIRE_REMOTE_LIGHT);
+  wrong_space[1] = -INSPIRE_REMOTE_ZERO_SPACE;
+  EXPECT_FALSE(receive(remote, wrong_space));
+
+  auto wrong_gap = make_transmission(INSPIRE_REMOTE_LIGHT);
+  wrong_gap[23] = -INSPIRE_REMOTE_MESSAGE_SPACE;
+  EXPECT_FALSE(receive(remote, wrong_gap));
+
   auto truncated = make_transmission(INSPIRE_REMOTE_LIGHT);
   truncated.resize(20);
   EXPECT_FALSE(receive(remote, truncated));
 }
 
-TEST(InspireRemoteProtocol, SuppressesOnlyThePostTransmissionEchoWindow) {
+TEST(InspireRemoteProtocol, SuppressesOnlyRecentlyTransmittedCommands) {
   const auto waveform = make_transmission(INSPIRE_REMOTE_LIGHT);
   InspireRemote receiver;
   EXPECT_TRUE(receive(receiver, waveform));
@@ -61,8 +63,14 @@ TEST(InspireRemoteProtocol, SuppressesOnlyThePostTransmissionEchoWindow) {
   InspireRemote sender;
   sender.set_transmitter(&transmitter);
   sender.transmit_code(INSPIRE_REMOTE_LIGHT);
-  ASSERT_EQ(transmitter.frames.size(), 1u);
-  EXPECT_FALSE(receive(sender, as_received(transmitter.frames.back())));
+  EXPECT_FALSE(receive(sender, waveform));
+  EXPECT_TRUE(receive(sender, make_transmission(INSPIRE_REMOTE_HIGH)));
+
+  // Echoes from back-to-back transmissions must not be mistaken for physical-remote commands.
+  sender.transmit_code(INSPIRE_REMOTE_OFF);
+  EXPECT_FALSE(receive(sender, waveform));
+  EXPECT_FALSE(receive(sender, make_transmission(INSPIRE_REMOTE_OFF)));
+  EXPECT_TRUE(receive(sender, make_transmission(INSPIRE_REMOTE_MEDIUM)));
 }
 
 }  // namespace esphome::inspire_remote::testing

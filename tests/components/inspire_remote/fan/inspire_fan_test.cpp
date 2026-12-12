@@ -13,7 +13,7 @@ struct FanFixture {
   InspireRemote remote;
   InspireFan fan;
 
-  explicit FanFixture(uint8_t speed_count = 3) : fan(speed_count) {
+  FanFixture() {
     this->remote.set_transmitter(&this->transmitter);
     this->remote.set_fan(&this->fan);
     this->fan.set_parent(&this->remote);
@@ -58,27 +58,31 @@ TEST(InspireRemoteFan, RestoreIsValidatedAndReplayed) {
 }
 
 TEST(InspireRemoteFan, PhysicalRemoteUpdatesAndDeduplicatesState) {
-  FanFixture fixture(2);
+  FanFixture fixture;
   int publications = 0;
   fixture.fan.add_on_state_callback([&publications]() { publications++; });
 
   ASSERT_TRUE(receive(fixture.remote, make_transmission(INSPIRE_REMOTE_HIGH)));
   EXPECT_TRUE(fixture.fan.state);
-  EXPECT_EQ(fixture.fan.speed, 2);
+  EXPECT_EQ(fixture.fan.speed, 3);
   EXPECT_EQ(publications, 1);
   EXPECT_TRUE(fixture.transmitter.frames.empty());
 
   ASSERT_TRUE(receive(fixture.remote, make_transmission(INSPIRE_REMOTE_HIGH)));
   EXPECT_EQ(publications, 1);
+  ASSERT_TRUE(receive(fixture.remote, make_transmission(INSPIRE_REMOTE_MEDIUM)));
+  EXPECT_EQ(fixture.fan.speed, 2);
+  EXPECT_EQ(publications, 2);
+
   ASSERT_TRUE(receive(fixture.remote, make_transmission(INSPIRE_REMOTE_OFF)));
   EXPECT_FALSE(fixture.fan.state);
   EXPECT_EQ(fixture.fan.speed, 2);
-  EXPECT_EQ(publications, 2);
+  EXPECT_EQ(publications, 3);
 
   ASSERT_TRUE(receive(fixture.remote, make_transmission(INSPIRE_REMOTE_LOW)));
   EXPECT_TRUE(fixture.fan.state);
   EXPECT_EQ(fixture.fan.speed, 1);
-  EXPECT_EQ(publications, 3);
+  EXPECT_EQ(publications, 4);
 }
 
 }  // namespace esphome::inspire_remote::testing

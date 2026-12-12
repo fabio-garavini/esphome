@@ -11,8 +11,9 @@ light::LightTraits InspireLight::get_traits() {
 void InspireLight::setup_state(light::LightState *state) { this->parent_->set_light(state); }
 
 void InspireLight::update_state(light::LightState *state) {
-  // Only the first update is the restored state. If an on_boot command follows it before the first
-  // write, write_state() compares that newer request with the restored state and transmits if needed.
+  // Restore modes and initial_state only seed the assumed physical state. Replaying them could toggle
+  // an already-correct light, so startup never transmits. A later on_boot command still transmits when
+  // it requests a different state before the first write.
   if (this->initial_update_seen_)
     return;
   this->initial_update_seen_ = true;

@@ -7,6 +7,11 @@
 
 namespace esphome::inspire_remote::testing {
 
+static constexpr uint8_t ALL_COMMANDS[] = {
+    INSPIRE_REMOTE_HIGH,  INSPIRE_REMOTE_MEDIUM, INSPIRE_REMOTE_LOW, INSPIRE_REMOTE_OFF,
+    INSPIRE_REMOTE_LIGHT, INSPIRE_REMOTE_2H,     INSPIRE_REMOTE_4H,  INSPIRE_REMOTE_8H,
+};
+
 class CapturingTransmitter : public remote_base::RemoteTransmitterBase {
  public:
   CapturingTransmitter() : RemoteTransmitterBase(nullptr) {}
