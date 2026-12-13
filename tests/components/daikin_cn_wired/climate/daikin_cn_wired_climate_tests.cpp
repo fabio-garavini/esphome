@@ -99,9 +99,13 @@ TEST_F(DaikinCnWiredClimateTest, DecodesSwingAndPresets) {
 
   packet[CNW_FAN_OFFSET] = CNW_FAN_QUIET;
   packet[CNW_SPECIALS_OFFSET] &= ~CNW_LED_ON;
+  packet[CNW_SPECIALS_OFFSET] |= CNW_SLEEP;
   this->receive_(packet);
   EXPECT_EQ(this->climate_.preset, climate::CLIMATE_PRESET_SLEEP);
 
+  packet[CNW_SPECIALS_OFFSET] &= ~CNW_SLEEP;
+  this->receive_(packet);
+  EXPECT_EQ(this->climate_.preset, climate::CLIMATE_PRESET_NONE);
   packet[CNW_FAN_OFFSET] = CNW_FAN_AUTO;
   packet[CNW_SPECIALS_OFFSET] |= CNW_LED_ON;
   this->receive_(packet);
@@ -163,8 +167,9 @@ TEST_F(DaikinCnWiredClimateTest, PresetsRestorePreviousFanAndLed) {
   auto sleep = this->climate_.make_call();
   sleep.set_preset(climate::CLIMATE_PRESET_SLEEP);
   sleep.perform();
-  EXPECT_EQ(this->hub_.command_packet()[CNW_FAN_OFFSET], CNW_FAN_QUIET);
-  EXPECT_FALSE(this->hub_.command_packet()[CNW_SPECIALS_OFFSET] & CNW_LED_ON);
+  EXPECT_EQ(this->hub_.command_packet()[CNW_FAN_OFFSET], CNW_FAN_2);
+  EXPECT_TRUE(this->hub_.command_packet()[CNW_SPECIALS_OFFSET] & CNW_LED_ON);
+  EXPECT_TRUE(this->hub_.command_packet()[CNW_SPECIALS_OFFSET] & CNW_SLEEP);
 
   auto clear = this->climate_.make_call();
   clear.set_preset(climate::CLIMATE_PRESET_NONE);
@@ -184,6 +189,7 @@ TEST_F(DaikinCnWiredClimateTest, ManualFanSelectionLeavesSleepAndRestoresLed) {
   fan.perform();
   EXPECT_EQ(this->hub_.command_packet()[CNW_FAN_OFFSET], CNW_FAN_1);
   EXPECT_TRUE(this->hub_.command_packet()[CNW_SPECIALS_OFFSET] & CNW_LED_ON);
+  EXPECT_FALSE(this->hub_.command_packet()[CNW_SPECIALS_OFFSET] & CNW_SLEEP);
   EXPECT_EQ(this->climate_.preset, climate::CLIMATE_PRESET_NONE);
 }
 
@@ -209,6 +215,7 @@ TEST_F(DaikinCnWiredClimateTest, SleepToTurboToNoneRestoresBaseline) {
   turbo.set_preset("Turbo");
   turbo.perform();
   EXPECT_TRUE(this->hub_.command_packet()[CNW_SPECIALS_OFFSET] & CNW_LED_ON);
+  EXPECT_FALSE(this->hub_.command_packet()[CNW_SPECIALS_OFFSET] & CNW_SLEEP);
 
   auto clear = this->climate_.make_call();
   clear.set_preset(climate::CLIMATE_PRESET_NONE);

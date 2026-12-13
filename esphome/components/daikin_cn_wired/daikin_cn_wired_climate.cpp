@@ -184,7 +184,7 @@ void DaikinCnWiredClimate::update_from_packet(const Packet &packet) {
   if (packet[CNW_FAN_OFFSET] == CNW_FAN_POWERFUL) {
     this->save_preset_state_();
     this->set_custom_preset_(TURBO_PRESET);
-  } else if (packet[CNW_FAN_OFFSET] == CNW_FAN_QUIET && (packet[CNW_SPECIALS_OFFSET] & CNW_LED_ON) == 0) {
+  } else if ((packet[CNW_SPECIALS_OFFSET] & CNW_SLEEP) != 0) {
     this->save_preset_state_();
     this->set_preset_(climate::CLIMATE_PRESET_SLEEP);
   } else {
@@ -240,7 +240,7 @@ void DaikinCnWiredClimate::encode_swing_(Packet &packet, climate::ClimateSwingMo
     packet[CNW_SPECIALS_OFFSET] |= 0x70;
     packet[6] = 0x11;
   } else {
-    packet[CNW_SPECIALS_OFFSET] &= CNW_LED_ON;
+    packet[CNW_SPECIALS_OFFSET] &= (CNW_LED_ON | CNW_SLEEP);
     packet[6] = 0x10;
   }
 }
@@ -278,6 +278,7 @@ void DaikinCnWiredClimate::clear_presets_(Packet &packet) {
   const bool preset_active =
       this->has_custom_preset() || this->preset.value_or(climate::CLIMATE_PRESET_NONE) != climate::CLIMATE_PRESET_NONE;
   if (preset_active) {
+    packet[CNW_SPECIALS_OFFSET] &= ~CNW_SLEEP;
     packet[CNW_FAN_OFFSET] = this->preset_saved_ ? this->last_regular_fan_ : CNW_FAN_AUTO;
     if (const auto fan_mode = decode_fan_mode_(packet[CNW_FAN_OFFSET]))
       this->fan_mode = *fan_mode;
@@ -295,13 +296,15 @@ void DaikinCnWiredClimate::clear_presets_(Packet &packet) {
 
 void DaikinCnWiredClimate::apply_sleep_preset_(Packet &packet) {
   this->save_preset_state_();
-  packet[CNW_FAN_OFFSET] = CNW_FAN_QUIET;
-  packet[CNW_SPECIALS_OFFSET] &= ~CNW_LED_ON;
+  if (this->has_custom_preset())
+    packet[CNW_FAN_OFFSET] = this->last_regular_fan_;
+  packet[CNW_SPECIALS_OFFSET] |= CNW_SLEEP;
   this->set_preset_(climate::CLIMATE_PRESET_SLEEP);
 }
 
 void DaikinCnWiredClimate::apply_turbo_preset_(Packet &packet) {
   this->save_preset_state_();
+  packet[CNW_SPECIALS_OFFSET] &= ~CNW_SLEEP;
   if (this->preset.value_or(climate::CLIMATE_PRESET_NONE) == climate::CLIMATE_PRESET_SLEEP) {
     if (this->last_regular_led_) {
       packet[CNW_SPECIALS_OFFSET] |= CNW_LED_ON;
