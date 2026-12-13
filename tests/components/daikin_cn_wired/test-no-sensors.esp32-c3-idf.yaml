@@ -1,0 +1,9 @@
+daikin_cn_wired:
+  id: daikin
+  rx_pin: GPIO6
+  tx_pin: GPIO7
+
+climate:
+  - platform: daikin_cn_wired
+    name: Air Conditioner
+    setup_priority: 100

@@ -1,0 +1,4 @@
+daikin_cn_wired:
+  id: daikin
+  rx_pin: GPIO6
+  tx_pin: GPIO7

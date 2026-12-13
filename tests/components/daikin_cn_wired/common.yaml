@@ -1,0 +1,28 @@
+substitutions:
+  rx_pin: GPIO6
+  tx_pin: GPIO7
+
+daikin_cn_wired:
+  id: daikin
+  rx_pin:
+    number: ${rx_pin}
+    mode:
+      input: true
+      pullup: true
+  tx_pin: ${tx_pin}
+
+sensor:
+  - platform: template
+    id: external_temperature
+    name: Test Temperature
+    lambda: return 22.5;
+  - platform: template
+    id: external_humidity
+    name: Test Humidity
+    lambda: return 45.0;
+
+climate:
+  - platform: daikin_cn_wired
+    name: Air Conditioner
+    sensor: external_temperature
+    humidity_sensor: external_humidity
