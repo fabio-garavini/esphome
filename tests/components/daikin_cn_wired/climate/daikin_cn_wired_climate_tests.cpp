@@ -87,29 +87,35 @@ TEST_F(DaikinCnWiredClimateTest, DecodesFanModes) {
 }
 
 TEST_F(DaikinCnWiredClimateTest, DecodesSwingAndPresets) {
-  auto packet = mode_packet();
+  auto packet = mode_packet(CNW_HEAT, CNW_FAN_QUIET);
   packet[CNW_SPECIALS_OFFSET] |= CNW_V_SWING;
   this->receive_(packet);
   EXPECT_EQ(this->climate_.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+
+  // Raw specials captured from the AC: quiet, quiet + Sleep, low + Sleep, then low without Sleep.
+  packet[CNW_SPECIALS_OFFSET] = 0x40;
+  this->receive_(packet);
+  EXPECT_EQ(this->climate_.preset, climate::CLIMATE_PRESET_NONE);
+  EXPECT_EQ(this->climate_.fan_mode, climate::CLIMATE_FAN_QUIET);
+
+  packet[CNW_SPECIALS_OFFSET] = 0x60;
+  this->receive_(packet);
+  EXPECT_EQ(this->climate_.preset, climate::CLIMATE_PRESET_SLEEP);
+  EXPECT_EQ(this->climate_.fan_mode, climate::CLIMATE_FAN_QUIET);
+
+  packet[CNW_FAN_OFFSET] = CNW_FAN_1;
+  this->receive_(packet);
+  EXPECT_EQ(this->climate_.preset, climate::CLIMATE_PRESET_SLEEP);
+  EXPECT_EQ(this->climate_.fan_mode, climate::CLIMATE_FAN_LOW);
+
+  packet[CNW_SPECIALS_OFFSET] = 0x40;
+  this->receive_(packet);
+  EXPECT_EQ(this->climate_.preset, climate::CLIMATE_PRESET_NONE);
 
   packet[CNW_FAN_OFFSET] = CNW_FAN_POWERFUL;
   this->receive_(packet);
   EXPECT_TRUE(this->climate_.has_custom_preset());
   EXPECT_EQ(this->climate_.get_custom_preset(), "Turbo");
-
-  packet[CNW_FAN_OFFSET] = CNW_FAN_QUIET;
-  packet[CNW_SPECIALS_OFFSET] &= ~CNW_LED_ON;
-  packet[CNW_SPECIALS_OFFSET] |= CNW_SLEEP;
-  this->receive_(packet);
-  EXPECT_EQ(this->climate_.preset, climate::CLIMATE_PRESET_SLEEP);
-
-  packet[CNW_SPECIALS_OFFSET] &= ~CNW_SLEEP;
-  this->receive_(packet);
-  EXPECT_EQ(this->climate_.preset, climate::CLIMATE_PRESET_NONE);
-  packet[CNW_FAN_OFFSET] = CNW_FAN_AUTO;
-  packet[CNW_SPECIALS_OFFSET] |= CNW_LED_ON;
-  this->receive_(packet);
-  EXPECT_EQ(this->climate_.preset, climate::CLIMATE_PRESET_NONE);
 }
 
 TEST_F(DaikinCnWiredClimateTest, ReceivedModeIsRebuiltAsControllerCommand) {
@@ -136,7 +142,7 @@ TEST_F(DaikinCnWiredClimateTest, BuildsCompleteClimateCommand) {
   EXPECT_EQ(packet[CNW_TEMP_OFFSET], 0x26);
   EXPECT_EQ(packet[CNW_MODE_OFFSET] & CNW_MODE_MASK, CNW_HEAT);
   EXPECT_EQ(packet[CNW_FAN_OFFSET], CNW_FAN_3);
-  EXPECT_EQ(packet[CNW_SPECIALS_OFFSET] & 0x70, 0x70);
+  EXPECT_EQ(packet[CNW_SPECIALS_OFFSET] & 0x70, 0x50);
   EXPECT_EQ(packet[6], 0x11);
   EXPECT_TRUE(power_is_on(packet));
   EXPECT_TRUE(checksum_is_valid(packet));
@@ -170,6 +176,11 @@ TEST_F(DaikinCnWiredClimateTest, PresetsRestorePreviousFanAndLed) {
   EXPECT_EQ(this->hub_.command_packet()[CNW_FAN_OFFSET], CNW_FAN_2);
   EXPECT_TRUE(this->hub_.command_packet()[CNW_SPECIALS_OFFSET] & CNW_LED_ON);
   EXPECT_TRUE(this->hub_.command_packet()[CNW_SPECIALS_OFFSET] & CNW_SLEEP);
+
+  auto swing = this->climate_.make_call();
+  swing.set_swing_mode(climate::CLIMATE_SWING_VERTICAL);
+  swing.perform();
+  EXPECT_EQ(this->hub_.command_packet()[CNW_SPECIALS_OFFSET] & 0x70, 0x70);
 
   auto clear = this->climate_.make_call();
   clear.set_preset(climate::CLIMATE_PRESET_NONE);
@@ -293,7 +304,7 @@ TEST_F(DaikinCnWiredClimateTest, RestoresStateAfterReboot) {
   EXPECT_EQ(packet[CNW_TEMP_OFFSET], 0x26);
   EXPECT_EQ(packet[CNW_MODE_OFFSET] & CNW_MODE_MASK, CNW_HEAT);
   EXPECT_EQ(packet[CNW_FAN_OFFSET], CNW_FAN_POWERFUL);
-  EXPECT_EQ(packet[CNW_SPECIALS_OFFSET] & 0x70, 0x70);
+  EXPECT_EQ(packet[CNW_SPECIALS_OFFSET] & 0x70, 0x50);
   EXPECT_TRUE(checksum_is_valid(packet));
 
   auto clear = restarted.make_call();

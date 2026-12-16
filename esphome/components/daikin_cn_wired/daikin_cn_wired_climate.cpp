@@ -237,7 +237,7 @@ bool DaikinCnWiredClimate::encode_fan_(Packet &packet, climate::ClimateFanMode f
 
 void DaikinCnWiredClimate::encode_swing_(Packet &packet, climate::ClimateSwingMode swing_mode) {
   if (swing_mode == climate::CLIMATE_SWING_VERTICAL) {
-    packet[CNW_SPECIALS_OFFSET] |= 0x70;
+    packet[CNW_SPECIALS_OFFSET] |= 0x50;
     packet[6] = 0x11;
   } else {
     packet[CNW_SPECIALS_OFFSET] &= (CNW_LED_ON | CNW_SLEEP);

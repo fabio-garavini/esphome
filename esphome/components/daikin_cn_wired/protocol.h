@@ -35,7 +35,7 @@ inline constexpr uint8_t CNW_FAN_QUIET = 9;
 
 inline constexpr uint8_t CNW_LED_ON = 0x80;
 inline constexpr uint8_t CNW_V_SWING = 0x10;
-inline constexpr uint8_t CNW_SLEEP = 0x02;
+inline constexpr uint8_t CNW_SLEEP = 0x20;
 
 using Packet = std::array<uint8_t, PACKET_SIZE>;
 
